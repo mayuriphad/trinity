@@ -287,7 +287,7 @@ class MetadataMixin:
 
         Returns:
             Dict mapping agent_name to metadata dict containing:
-            - owner_id, owner_username, owner_email
+            - owner_id, created_at, owner_username, owner_email
             - is_system, autonomy_enabled, use_platform_api_key
             - memory_limit, cpu_limit
             - github_repo, github_branch
@@ -300,6 +300,7 @@ class MetadataMixin:
             SELECT
                 ao.agent_name,
                 ao.owner_id,
+                ao.created_at,
                 u.username as owner_username,
                 u.email as owner_email,
                 COALESCE(ao.is_system, 0) as is_system,
@@ -333,6 +334,8 @@ class MetadataMixin:
             for row in rows:
                 result[row["agent_name"]] = {
                     "owner_id": row["owner_id"],
+                    # #5131: a container-less agent is listed with this as `created`
+                    "created_at": row["created_at"],
                     "owner_username": row["owner_username"],
                     "owner_email": row["owner_email"],
                     "is_system": bool(row["is_system"]),

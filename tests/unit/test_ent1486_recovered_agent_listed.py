@@ -65,3 +65,42 @@ def test_an_agent_whose_container_docker_reports_is_not_listed_twice(world):
     world["states"] = {"alive": "running", "recovered": "stopped"}        # the fast list missed it
     names = [a["name"] for a in helpers.get_accessible_agents(_user())]
     assert names.count("recovered") == 0 and names.count("alive") == 1
+
+
+@pytest.fixture
+def metadata_db(tmp_path, monkeypatch):
+    db_file = tmp_path / "trinity-metadata.db"
+    monkeypatch.setenv("TRINITY_DB_PATH", str(db_file))
+
+    import db.connection as conn_mod
+    monkeypatch.setattr(conn_mod, "DB_PATH", str(db_file))
+
+    import db.engine as engine_mod
+    engine_mod.dispose_engines()
+
+    from sqlalchemy import insert
+    from db.engine import get_engine
+    from db.tables import metadata as m, agent_git_config, agent_ownership, agent_sharing, users
+    m.create_all(get_engine(), tables=[users, agent_ownership, agent_git_config, agent_sharing])
+    with get_engine().begin() as conn:
+        conn.execute(insert(users).values(id=1, username="admin", role="admin",
+                                          created_at="t", updated_at="t"))
+        conn.execute(insert(agent_ownership).values(
+            agent_name="recovered", owner_id=1, created_at="2026-12-09T17:13:09.804798Z"))
+    yield
+    engine_mod.dispose_engines()
+
+
+def test_a_recovered_agent_is_listed_with_its_creation_time(metadata_db, monkeypatch):
+    # #5131: the list entry read `created_at` from metadata whose query never selected it, so it was null
+    from db.agent_settings.metadata import MetadataMixin
+
+    monkeypatch.setattr(helpers, "list_all_agents_fast", lambda: [])
+    monkeypatch.setattr(helpers, "agent_container_states", lambda: {})
+    monkeypatch.setattr(helpers, "principal_reach", lambda user: None)
+    monkeypatch.setattr(helpers, "db", types.SimpleNamespace(
+        get_user_by_username=lambda name: {"role": "admin", "email": f"{name}@example.com"},
+        get_all_agent_metadata=MetadataMixin().get_all_agent_metadata))
+
+    rows = {a["name"]: a for a in helpers.get_accessible_agents(_user())}
+    assert rows["recovered"]["created"] == "2026-12-09T17:13:09.804798Z"
