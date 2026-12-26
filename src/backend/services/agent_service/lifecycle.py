@@ -1460,20 +1460,29 @@ async def recreate_container_with_updated_config(
     # Update label to reflect current setting
     labels["trinity.full-capabilities"] = str(full_capabilities).lower()
 
-    # #1809: refresh the base-image version label from the image this recreate
+    # #1809: refresh the labels the base image owns from the image this recreate
     # will actually run. Labels are carried forward verbatim from the old
     # container, and every AgentStatus reader prefers the container label over
     # an image lookup — so without this an image-drift recreate runs the NEW
-    # image while the UI keeps reporting the OLD version. Best-effort: an
-    # unreadable image keeps the carried-forward label, never blocks recreate.
+    # image while the UI keeps reporting the OLD version. #5477: the same holds
+    # for the capability labels, which decide what the agent is allowed to run.
+    # One of those that the new image lacks is dropped, because absent means
+    # "not proven". Best-effort: an unreadable image keeps the carried-forward
+    # labels, never blocks recreate.
     try:
-        _new_image_ver = ((await image_get(image)).labels or {}).get("trinity.base-image-version")
+        _new_image_labels = (await image_get(image)).labels or {}
+        _new_image_ver = _new_image_labels.get("trinity.base-image-version")
         if _new_image_ver:
             labels["trinity.base-image-version"] = _new_image_ver
+        for _key in ("trinity.claude-code-version", "trinity.opencode-model-source"):
+            if _new_image_labels.get(_key):
+                labels[_key] = _new_image_labels[_key]
+            else:
+                labels.pop(_key, None)
     except Exception as e:
         logger.warning(
-            f"Could not refresh trinity.base-image-version label for {agent_name} "
-            f"({type(e).__name__}: {e}) — keeping the carried-forward value"
+            f"Could not refresh the base-image labels for {agent_name} "
+            f"({type(e).__name__}: {e}) — keeping the carried-forward values"
         )
 
     # Stop and remove old container
